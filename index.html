@@ -22,7 +22,8 @@ button,input,select,textarea{font:inherit}button{cursor:pointer;border:1px solid
 <section id="statistics" class="section"><div class="eyebrow">Your collection at a glance</div><h1 class="h1">Statistics</h1><p class="sub">A snapshot of your gaming library.</p><div class="stats" id="bigStats"></div><div class="box"><h3>Platform ownership</h3><div id="platformStats"></div></div></section>
 <section id="connections" class="section"><div class="eyebrow">Library sync</div><h1 class="h1">Connections</h1><p class="sub">Import games from supported platforms.</p>
 <div class="box" style="margin-top:18px"><div class="top" style="margin:0"><div><h2 style="margin:0">Steam Library</h2><p class="muted">Import owned game titles, Steam artwork and playtime.</p></div><button class="primary" id="steamImportBtn">Import Steam Library</button></div><div id="steamStatus" class="muted" role="status" aria-live="polite">Ready to connect to your configured Steam importer.</div><p class="muted">Imported games are matched by Steam App ID where possible. Existing prices and other manually entered details are preserved.</p></div>
-<div class="notice">Other platform connections are not active yet. Steam imports use your private Cloudflare Worker; your Steam API key is never stored in this website.</div><div id="connectionsList"></div>
+<div class="box" style="margin-top:14px"><div class="top" style="margin:0"><div><h2 style="margin:0">GOG Galaxy Library</h2><p class="muted">Import the CSV exported from your GOG Galaxy database.</p></div><div class="actions"><input type="file" id="gogFile" accept=".csv,text/csv" hidden><button class="primary" id="gogImportBtn">Import GOG CSV</button></div></div><div id="gogStatus" class="muted" role="status" aria-live="polite">Ready. Choose your gog_games.csv export to import your owned games.</div><p class="muted">Games are matched by GOG ID first, then title. Existing Steam details, prices and other platform information are preserved.</p></div>
+<div class="notice">Steam imports use your private Cloudflare Worker; your Steam API key is never stored in this website. Other platform connections are not active yet.</div><div id="connectionsList"></div>
 </section>
 <section id="settings" class="section"><div class="eyebrow">Preferences & data</div><h1 class="h1">Settings</h1><p class="sub">Manage your catalogue data.</p><div class="box"><h3>Data backup</h3><p class="muted">Your catalogue is saved in this browser's local storage. Download a backup before major updates.</p><div class="actions"><button id="backupBtn">Download JSON backup</button><label><input type="file" id="restoreFile" accept=".json,application/json" hidden><button type="button" id="restoreBtn">Import JSON backup</button></label></div></div><div class="box" style="margin-top:14px"><h3>About this version</h3><p class="muted">Your library stays in this browser. It is not yet synced between devices.</p></div></section>
 </main></div>
@@ -103,6 +104,51 @@ async function importSteam(){
  finally{btn.disabled=false}
 }
 $('steamImportBtn').onclick=importSteam;
+function parseCSV(text){
+ const rows=[];let row=[],field='',quoted=false;
+ for(let i=0;i<text.length;i++){
+  const c=text[i],next=text[i+1];
+  if(quoted){if(c==='"'&&next==='"'){field+='"';i++}else if(c==='"')quoted=false;else field+=c}
+  else if(c==='"')quoted=true;
+  else if(c===','){row.push(field);field=''}
+  else if(c==='\\n'){row.push(field);rows.push(row);row=[];field=''}
+  else if(c!=='\\r')field+=c;
+ }
+ if(field.length||row.length){row.push(field);rows.push(row)}
+ if(!rows.length)return [];
+ const headers=rows.shift().map(x=>x.trim());
+ return rows.filter(r=>r.some(x=>x.trim())).map(r=>Object.fromEntries(headers.map((h,i)=>[h,r[i]??''])));
+}
+function setGogStatus(message,kind='muted'){$('gogStatus').className=kind;$('gogStatus').textContent=message}
+async function importGogFile(file){
+ const textData=await file.text(),rows=parseCSV(textData);
+ if(!rows.length||!rows[0].Title||!('GOG ID' in rows[0]))throw new Error('This does not look like the Game Vault GOG export CSV.');
+ let added=0,updated=0;
+ for(const row of rows){
+  const title=String(row.Title||'').trim();if(!title)continue;
+  const gogId=String(row['GOG ID']||'').trim();
+  const gogHours=Math.max(0,Number(row['Hours Played']||0)||0);
+  let match=gogId?games.find(g=>String(g.gogId||'')===gogId):null;
+  if(!match)match=games.find(g=>normalizeTitle(g.title)===normalizeTitle(title));
+  if(match){
+   const priorHours=Number(match.gogHours||0);
+   match.platforms=Array.from(new Set([...(match.platforms||[]),'GOG Galaxy']));
+   if(gogId)match.gogId=gogId;
+   match.gogHours=gogHours;
+   match.hours=Math.max(0,Number(match.hours||0)-priorHours)+gogHours;
+   if(!match.coverUrl&&row['Cover URL'])match.coverUrl=row['Cover URL'];
+   if(row['Purchase Date'])match.gogPurchaseDate=row['Purchase Date'];
+   updated++;
+  }else{
+   games.push({id:crypto.randomUUID(),title,paid:0,retail:0,hours:Number(gogHours.toFixed(1)),year:null,coverUrl:row['Cover URL']||'',platforms:['GOG Galaxy'],gogId,gogHours,gogPurchaseDate:row['Purchase Date']||''});
+   added++;
+  }
+ }
+ save();
+ setGogStatus(`Import complete: ${added} new games added and ${updated} existing games updated. Existing prices and Steam details were preserved.`,'success');
+}
+$('gogImportBtn').onclick=()=>$('gogFile').click();
+$('gogFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;const btn=$('gogImportBtn');btn.disabled=true;setGogStatus('Reading your GOG export…');try{await importGogFile(file)}catch(err){setGogStatus('Import failed: '+err.message,'error')}finally{btn.disabled=false;e.target.value=''}};
 let urls=JSON.parse(localStorage.getItem('gamevault-urls')||'{}');
 function download(name,data,type){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 $('backupBtn').onclick=()=>download('game-vault-backup.json',JSON.stringify({games,urls},null,2),'application/json');
