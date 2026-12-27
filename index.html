@@ -161,10 +161,12 @@ async function importGogFile(file){
    match.gogHours=gogHours;
    match.hours=Math.max(0,Number(match.hours||0)-priorHours)+gogHours;
    if(!match.coverUrl&&row['Cover URL'])match.coverUrl=row['Cover URL'];
+   if(!match.year&&row['Release Year'])match.year=Number(row['Release Year'])||null;
+   if(Number(match.retail||0)===0&&row['Retail Price'])match.retail=Math.max(0,Number(row['Retail Price'])||0);
    if(row['Purchase Date'])match.gogPurchaseDate=row['Purchase Date'];
    updated++;
   }else{
-   games.push({id:crypto.randomUUID(),title,paid:0,retail:0,hours:Number(gogHours.toFixed(1)),year:null,coverUrl:row['Cover URL']||'',platforms:['GOG Galaxy'],gogId,gogHours,gogPurchaseDate:row['Purchase Date']||''});
+   games.push({id:crypto.randomUUID(),title,paid:0,retail:Math.max(0,Number(row['Retail Price'])||0),hours:Number(gogHours.toFixed(1)),year:Number(row['Release Year'])||null,coverUrl:row['Cover URL']||'',platforms:['GOG Galaxy'],gogId,gogHours,gogPurchaseDate:row['Purchase Date']||''});
    added++;
   }
  }
